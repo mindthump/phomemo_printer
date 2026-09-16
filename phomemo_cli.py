@@ -5,7 +5,7 @@ import re
 import signal
 import time
 import serial
-from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
 PORT = "/dev/cu.Mrin_M02"
 BAUD = 115200
@@ -36,6 +36,25 @@ FONT_FAMILIES = {
 SIZE_PRESETS = {"small": 16, "medium": 22, "large": 30}
 
 _INLINE_TOKEN_RE = re.compile(r"(\*\*.+?\*\*|\*.+?\*)")
+
+# Apple's color emoji font only rasterizes at fixed bitmap "strike" sizes; this
+# is the largest, giving the sharpest source bitmap before we scale it down.
+EMOJI_FONT_NAME = "Apple Color Emoji"
+EMOJI_STRIKE_SIZE = 160
+
+# Regular text fonts render unsupported emoji as an empty "tofu" box rather
+# than raising, so glyph coverage can't be detected by probing the font --
+# these Unicode block ranges are used to route emoji characters to the color
+# emoji font instead, everything else to the normal text font.
+_EMOJI_RANGES = (
+    (0x1F300, 0x1FAFF),  # symbols & pictographs, emoticons, transport, supplemental
+    (0x2600, 0x27BF),  # misc symbols & dingbats
+    (0x2B00, 0x2BFF),  # misc symbols and arrows (e.g. star)
+    (0x1F1E6, 0x1F1FF),  # regional indicators (flag letters)
+    (0x1F000, 0x1F0FF),  # mahjong/dominoes/playing cards
+    (0xFE00, 0xFE0F),  # variation selectors
+    (0x200D, 0x200D),  # zero-width joiner (combines emoji, e.g. family/skin tone)
+)
 
 
 class ConnectTimeout(Exception):
@@ -95,6 +114,69 @@ def format_image(img_path: str, small_image_mode: str = "bail") -> Image.Image:
         )
 
     return dithered
+
+
+def _is_emoji(ch: str) -> bool:
+    cp = ord(ch)
+    return any(lo <= cp <= hi for lo, hi in _EMOJI_RANGES)
+
+
+def format_banner(text: str, family: str = "sans") -> Image.Image:
+    """Render text sideways as a banner: full label width used for character
+    height, running as long as needed in the paper-feed direction. Emoji
+    characters are routed to the system color emoji font (regular fonts have
+    no emoji glyphs), rendered in color, then flattened to grayscale along
+    with everything else before dithering.
+    """
+    fam = "mono" if family == "mono" else "sans"
+    text_font = _load_font(fam, "bold", EMOJI_STRIKE_SIZE)
+    emoji_font = ImageFont.truetype(EMOJI_FONT_NAME, EMOJI_STRIKE_SIZE)
+
+    chars = [ch for ch in text if not ch.isspace()] or [" "]
+    pad = EMOJI_STRIKE_SIZE // 4
+    canvas_h = EMOJI_STRIKE_SIZE + 2 * pad
+    total_w = pad
+    for ch in chars:
+        font = emoji_font if _is_emoji(ch) else text_font
+        total_w += int(font.getlength(ch))
+    total_w += pad
+
+    canvas = Image.new("RGBA", (max(total_w, 1), canvas_h), (255, 255, 255, 255))
+    draw = ImageDraw.Draw(canvas)
+    x = pad
+    for ch in chars:
+        is_emoji = _is_emoji(ch)
+        font = emoji_font if is_emoji else text_font
+        if is_emoji:
+            draw.text((x, pad), ch, font=font, embedded_color=True)
+        else:
+            draw.text((x, pad), ch, font=font, fill=(0, 0, 0, 255))
+        x += int(font.getlength(ch))
+
+    # Trim back down to the actual ink -- the fixed padding above is generous
+    # so nothing clips, but leaves an uneven, mostly-blank border to remove.
+    bg = Image.new("RGB", canvas.size, (255, 255, 255))
+    bbox = ImageChops.difference(canvas.convert("RGB"), bg).getbbox()
+    if bbox:
+        margin = EMOJI_STRIKE_SIZE // 10
+        bbox = (
+            max(0, bbox[0] - margin),
+            max(0, bbox[1] - margin),
+            min(canvas.width, bbox[2] + margin),
+            min(canvas.height, bbox[3] + margin),
+        )
+        canvas = canvas.crop(bbox)
+
+    gray = canvas.convert("L")
+    gray = ImageOps.autocontrast(gray, cutoff=1)
+
+    # Scale so the (soon to be rotated) character-height dimension exactly
+    # fills the label width, however long that makes the banner.
+    scale = WIDTH / gray.height
+    scaled = gray.resize((max(1, int(gray.width * scale)), WIDTH), Image.Resampling.LANCZOS)
+
+    dithered = scaled.convert("1", dither=Image.Dither.FLOYDSTEINBERG)
+    return dithered.transpose(Image.Transpose.ROTATE_90)
 
 
 def _load_font(family: str, style: str, size: int) -> ImageFont.FreeTypeFont:
@@ -298,6 +380,11 @@ def main():
     parser.add_argument("-t", "--text", help="Text string to print")
     parser.add_argument("-f", "--file", help="Path to text file to print")
     parser.add_argument(
+        "--banner",
+        help="Print a short string sideways as a banner, filling the full label "
+        "width and running as long as needed. Supports emoji.",
+    )
+    parser.add_argument(
         "--small-image",
         choices=["center", "upscale", "bail"],
         default="bail",
@@ -328,6 +415,8 @@ def main():
         except UnidentifiedImageError:
             print(f"Error: not a recognizable image file: {args.image}", file=sys.stderr)
             sys.exit(1)
+    elif args.banner:
+        img = format_banner(args.banner, family=family)
     elif args.text:
         img = format_text(args.text, family=family, size=args.size, markdown=args.markdown)
     elif args.file:
