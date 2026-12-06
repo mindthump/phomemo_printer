@@ -1,6 +1,7 @@
-# Phomemo iOS app (v1)
+# M02 Print, the iOS app
 
 A SwiftUI app that prints text, banners and photos on the M02 over Bluetooth LE.
+It also appears in the share sheet as **M02 Print**, so photos, text and links can be printed from any app.
 It is a port of `../phomemo_cli.py` and uses the same BLE timing and raster format.
 
 | File | What it does |
@@ -8,10 +9,13 @@ It is a port of `../phomemo_cli.py` and uses the same BLE timing and raster form
 | `Phomemo/Raster.swift` | Autocontrast, Floyd-Steinberg, rotation, and the GS v 0 encoder (pure Foundation) |
 | `Phomemo/Render.swift` | Text, banner and photo rendering with UIKit |
 | `Phomemo/Printer.swift` | CoreBluetooth scan, connect and throttled send |
-| `Phomemo/PhomemoApp.swift` | The one screen: mode picker, input, preview, Print |
+| `Phomemo/PhomemoApp.swift` | App entry point |
+| `Phomemo/ContentView.swift` | The one screen: mode picker, input, preview, Print (shared with the extension) |
+| `ShareExtension/` | Share sheet entry: loads the shared item and shows the same screen |
 | `RasterCheck/main.swift` | Self-check for `Raster.swift` that runs on the Mac |
 
-The Xcode project uses a synchronized folder, so new files in `Phomemo/` are picked up automatically.
+The Xcode project uses synchronized folders, so new files in `Phomemo/` are picked up by both the app and the
+Share extension (except `PhomemoApp.swift`). The extension prints by itself, so no App Group is needed.
 
 ## Check and build
 
@@ -36,4 +40,4 @@ The simulator has no Bluetooth, so it can show previews but cannot print.
 ## Not in v1
 
 Markdown text, the CLI's `--small-image` modes (photos are always scaled to the tape width),
-the serial transport, a Share extension and Shortcuts.
+the serial transport, an app icon and a Shortcuts action.

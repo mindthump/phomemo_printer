@@ -17,6 +17,13 @@ private let rowsPerSecond = 80.0
 private let leadRows = 256.0
 
 @MainActor
+private func keepAwake(_ on: Bool) {
+    #if !APP_EXTENSION  // UIApplication.shared is unavailable in the Share extension
+    UIApplication.shared.isIdleTimerDisabled = on
+    #endif
+}
+
+@MainActor
 final class Printer: NSObject, ObservableObject {
     @Published var status = "Idle"
     @Published var busy = false
@@ -34,7 +41,7 @@ final class Printer: NSObject, ObservableObject {
         guard !busy else { return }
         payload = data
         busy = true
-        UIApplication.shared.isIdleTimerDisabled = true  // a locked screen can drop the link mid-print
+        keepAwake(true)  // a locked screen can drop the link mid-print
         if central.state == .poweredOn { scan() } else { status = "Waiting for Bluetooth…" }
     }
 
@@ -55,7 +62,7 @@ final class Printer: NSObject, ObservableObject {
         payload = nil
         busy = false
         status = message
-        UIApplication.shared.isIdleTimerDisabled = false
+        keepAwake(false)
     }
 
     private func send(_ data: Data, to p: CBPeripheral, via ch: CBCharacteristic) async {
