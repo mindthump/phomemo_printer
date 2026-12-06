@@ -91,4 +91,4 @@ uv run m02_ble_probe.py --raw payload.bin   # send a ready-made ESC/POS payload
 
 ## Credits
 
-This started as a fork of [hkeward/phomemo_printer](https://github.com/hkeward/phomemo_printer) and is GPL-2.0 licensed (see `LICENSE`). The raster block size and the line-feed byte workaround follow [vivier/phomemo-tools](https://github.com/vivier/phomemo-tools).
+This work was inspired by, and began from, Heather Ward's [hkeward/phomemo_printer](https://github.com/hkeward/phomemo_printer), which showed how to drive the M02 from Python. Thank you! It remains GPL-2.0 licensed (see `LICENSE`). The raster block size and the line-feed byte workaround follow [vivier/phomemo-tools](https://github.com/vivier/phomemo-tools).
