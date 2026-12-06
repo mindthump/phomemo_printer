@@ -1,20 +1,46 @@
-#!/usr/bin/env python3
-import sys
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["bleak>=2.0", "pillow", "pyserial"]
+# ///
 import argparse
+import asyncio
 import re
 import signal
+import sys
 import time
-import serial
+
+from bleak import BleakClient, BleakScanner
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
+# Bluetooth LE (default transport). Values proven on hardware with m02_ble_probe.py.
+BLE_NAME_PREFIXES = ("Mr.in_M02", "M02")
+BLE_WRITE_CHAR = "0000ff02-0000-1000-8000-00805f9b34fb"
+BLE_NOTIFY_CHAR = "0000ff03-0000-1000-8000-00805f9b34fb"  # status: paper/cover/heat
+BLE_CHUNK = 128  # bytes per write; capped at mtu-3 once connected
+BLE_PACE_S = 0.020  # delay between writes; raise if output garbles or truncates
+BLE_SCAN_TIMEOUT = 10
+BLE_WRITE_TIMEOUT = 5  # seconds for a single chunk write before giving up
+BLE_SETTLE_S = 2.0  # minimum wait after the last write; printer drops the job if we disconnect too soon
+# The M02 has a small buffer and no reliable flow control over BLE, so we never
+# let the sent data get more than BLE_LEAD_ROWS ahead of an estimated print
+# rate, and stay connected until the estimated print time has elapsed. Long
+# banners lost their tail (the start of the text) without this.
+BLE_PRINT_ROWS_PER_S = 80  # conservative (~10 mm/s at 8 dots/mm); raise if prints are slow
+BLE_LEAD_ROWS = 256  # how far ahead of the printhead we may send
+
+# Classic Bluetooth serial (fallback, --serial).
 PORT = "/dev/cu.Mrin_M02"
 BAUD = 115200
 WIDTH = 384
 MARGIN = 10
-CONNECT_TIMEOUT = 15  # seconds before giving up on a stalled connect/write
+CONNECT_TIMEOUT = 15  # seconds before giving up on opening the port
+BLOCK_WRITE_TIMEOUT = 15  # seconds before giving up on a single stalled raster block
+MAX_BLOCK_LINES = 256  # printer buffer limit per GS v 0 block (per vivier/phomemo-tools)
 BLACK_WARN_THRESHOLD = 0.85  # warn if a dithered image is at least this fraction black
 
-_INVERT_TABLE = bytes(255 - i for i in range(256))
+# Invert bits (PIL white=1 -> printer black=1), then remap 0x0a -> 0x14.
+_RASTER_TABLE = bytes(0x14 if (255 - i) == 0x0A else 255 - i for i in range(256))
 
 # Font families resolved by PostScript name (macOS). Each must offer all four
 # styles so markdown bold/italic works whichever family is selected.
@@ -132,7 +158,9 @@ def format_banner(text: str, family: str = "sans") -> Image.Image:
     text_font = _load_font(fam, "bold", EMOJI_STRIKE_SIZE)
     emoji_font = ImageFont.truetype(EMOJI_FONT_NAME, EMOJI_STRIKE_SIZE)
 
-    chars = [ch for ch in text if not ch.isspace()] or [" "]
+    # Collapse any whitespace run (incl. newlines/tabs) to a single space so
+    # word gaps survive; the text font supplies the space width.
+    chars = list(" ".join(text.split())) or [" "]
     pad = EMOJI_STRIKE_SIZE // 4
     canvas_h = EMOJI_STRIKE_SIZE + 2 * pad
     total_w = pad
@@ -322,60 +350,175 @@ def format_text(text: str, family: str = "sans", size: str = "medium", markdown:
     return img
 
 
-def encode_raster(img: Image.Image) -> bytearray:
-    """Convert a 1-bit image into Phomemo ESC/POS raster payload."""
+def encode_raster(img: Image.Image) -> list[bytes]:
+    """Convert a 1-bit image into Phomemo ESC/POS raster chunks.
+
+    Returns [init, block, block, ..., footer]. Each block is its own GS v 0
+    command of at most MAX_BLOCK_LINES rows so long prints don't overflow the
+    printer's buffer; send_to_printer writes them one at a time.
+    """
     width, height = img.size
     bytes_per_row = width // 8
-
-    buf = bytearray()
-    buf.extend(b"\x1b\x40")  # ESC @ (Initialize)
-
-    # GS v 0 raster header
     xL, xH = bytes_per_row & 0xFF, (bytes_per_row >> 8) & 0xFF
-    yL, yH = height & 0xFF, (height >> 8) & 0xFF
-    buf.extend(b"\x1d\x76\x30\x00")
-    buf.extend(bytes([xL, xH, yL, yH]))
 
     # Pack pixels. PIL's "1" mode already stores rows as packed bits
     # (bit=1 -> white/255, bit=0 -> black/0), matching bytes_per_row exactly
-    # since WIDTH is a multiple of 8, so no per-row padding to strip. We just
-    # need to invert the bits so black pixels (0) become 1 (print) instead.
-    buf.extend(img.tobytes().translate(_INVERT_TABLE))
+    # since WIDTH is a multiple of 8, so no per-row padding to strip. Invert
+    # the bits so black pixels (0) become 1 (print), and map data bytes of
+    # 0x0a to 0x14 -- the printer treats a bare 0x0a as a line feed, which
+    # shows up as streaks (same workaround as vivier/phomemo-tools).
+    data = img.tobytes().translate(_RASTER_TABLE)
 
-    # Feed paper (ESC d 4 lines) + extra margin feed
-    buf.extend(b"\x1b\x64\x06")
-    return buf
+    chunks = [b"\x1b\x40"]  # ESC @ (Initialize)
+    for start in range(0, height, MAX_BLOCK_LINES):
+        lines = min(MAX_BLOCK_LINES, height - start)
+        header = b"\x1d\x76\x30\x00" + bytes([xL, xH, lines & 0xFF, (lines >> 8) & 0xFF])
+        chunks.append(header + data[start * bytes_per_row : (start + lines) * bytes_per_row])
+
+    # Feed paper (ESC d 6 lines) for margin
+    chunks.append(b"\x1b\x64\x06")
+    return chunks
 
 
-def send_to_printer(payload: bytearray):
+def send_serial(chunks: list[bytes]):
+    import serial  # fallback transport only
+
+    total = sum(len(c) for c in chunks)
     print(f"Connecting to {PORT} (giving up after {CONNECT_TIMEOUT}s)...")
+    t0 = time.time()
+
+    # SIGALRM guards only the open: a dead Bluetooth link can hang it
+    # indefinitely. The write is guarded per block by write_timeout instead,
+    # so a long print isn't cut off just because it takes a while.
     old_handler = signal.signal(signal.SIGALRM, _alarm_handler)
     signal.alarm(CONNECT_TIMEOUT)
-    t0 = time.time()
     try:
-        with serial.Serial(PORT, BAUD, timeout=5, write_timeout=CONNECT_TIMEOUT) as ser:
-            print(f"Connected in {time.time() - t0:.2f}s. Writing {len(payload)} bytes...")
-            ser.write(payload)
-            ser.flush()
+        ser = serial.Serial(PORT, BAUD, timeout=5, write_timeout=BLOCK_WRITE_TIMEOUT)
     except ConnectTimeout:
         print(
-            f"Error: timed out after {CONNECT_TIMEOUT}s talking to {PORT}. "
+            f"Error: timed out after {CONNECT_TIMEOUT}s connecting to {PORT}. "
             "This looks like a printer/Bluetooth connection problem, not a code bug -- "
             "check that the printer is powered on, paired, and in range.",
             file=sys.stderr,
         )
         sys.exit(1)
     except serial.SerialException as e:
-        print(f"Error: could not open or write to {PORT}: {e}", file=sys.stderr)
+        print(f"Error: could not open {PORT}: {e}", file=sys.stderr)
         sys.exit(1)
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, old_handler)
+
+    with ser:
+        print(f"Connected in {time.time() - t0:.2f}s. Writing {total} bytes in {len(chunks)} chunks...")
+        try:
+            for chunk in chunks:
+                ser.write(chunk)
+                ser.flush()
+        except serial.SerialTimeoutException:
+            print(
+                f"Error: printer stopped accepting data (no progress for {BLOCK_WRITE_TIMEOUT}s). "
+                "Check that it is still on, in range, and has paper.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        except serial.SerialException as e:
+            print(f"Error: write to {PORT} failed: {e}", file=sys.stderr)
+            sys.exit(1)
     print(f"Done! ({time.time() - t0:.2f}s total)")
 
 
+def _ble_match(dev, adv) -> bool:
+    name = adv.local_name or dev.name or ""
+    return name.startswith(BLE_NAME_PREFIXES)
+
+
+async def _send_ble(
+    payload: bytes,
+    chunk: int = BLE_CHUNK,
+    pace: float = BLE_PACE_S,
+    rows_per_s: float = BLE_PRINT_ROWS_PER_S,
+    verbose: bool = False,
+) -> None:
+    print(f"Scanning for M02 over Bluetooth LE (giving up after {BLE_SCAN_TIMEOUT}s)...")
+    dev = await BleakScanner.find_device_by_filter(_ble_match, timeout=BLE_SCAN_TIMEOUT)
+    if dev is None:
+        print(
+            "Error: M02 not found over BLE. Is it on and in range? If it is connected over "
+            "Classic Bluetooth (serial port open, or another app), it may not advertise.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    bytes_per_row = WIDTH // 8
+    total_rows = len(payload) / bytes_per_row  # close enough; headers are tiny
+    t_conn = time.monotonic()
+    async with BleakClient(dev, timeout=CONNECT_TIMEOUT) as client:
+        # mtu_size - 3 is the most one ATT write can carry; never exceed it.
+        chunk = min(chunk, client.mtu_size - 3)
+        print(
+            f"Connected to {dev.name}, MTU {client.mtu_size}, chunk {chunk}B. "
+            f"Writing {len(payload)} bytes (~{total_rows:.0f} rows, est. {total_rows / rows_per_s:.0f}s)..."
+        )
+
+        def on_status(_char, data: bytearray):
+            # "01 01" arrives per chunk as an ack; anything else is worth showing.
+            if verbose or bytes(data) != b"\x01\x01":
+                print(f"  [{time.monotonic() - t0:6.2f}s] printer status: {data.hex(' ')}")
+
+        t0 = time.monotonic()
+        try:
+            await asyncio.wait_for(client.start_notify(BLE_NOTIFY_CHAR, on_status), 5)
+        except Exception as e:  # notifications are nice-to-have
+            print(f"  (no status notifications: {e})")
+
+        t0 = time.monotonic()
+        for i in range(0, len(payload), chunk):
+            await asyncio.wait_for(
+                client.write_gatt_char(BLE_WRITE_CHAR, payload[i : i + chunk], response=False),
+                BLE_WRITE_TIMEOUT,
+            )
+            await asyncio.sleep(pace)
+            # Throttle to the printhead: don't get more than BLE_LEAD_ROWS ahead.
+            rows_sent = (i + chunk) / bytes_per_row
+            ahead = (rows_sent - BLE_LEAD_ROWS) / rows_per_s - (time.monotonic() - t0)
+            if ahead > 0:
+                await asyncio.sleep(ahead)
+        sent_s = time.monotonic() - t0
+        if verbose:
+            print(f"  sent in {sent_s:.1f}s")
+
+        # Stay connected until the printer has (by estimate) finished.
+        remaining = max(BLE_SETTLE_S, total_rows / rows_per_s - sent_s + BLE_SETTLE_S)
+        await asyncio.sleep(remaining)
+    print(f"Done! ({time.monotonic() - t_conn:.1f}s)")
+
+
+def send_ble(chunks: list[bytes], rows_per_s: float = BLE_PRINT_ROWS_PER_S, verbose: bool = False):
+    try:
+        asyncio.run(_send_ble(b"".join(chunks), rows_per_s=rows_per_s, verbose=verbose))
+    except TimeoutError:
+        print("Error: timed out talking to the printer over BLE. Check that it is on and in range.", file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        print("Interrupted; connection released.", file=sys.stderr)
+        sys.exit(130)
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Print images or text to Phomemo M02 via serial")
+    parser = argparse.ArgumentParser(description="Print images or text to a Phomemo M02 over Bluetooth")
+    parser.add_argument(
+        "--serial",
+        action="store_true",
+        help=f"Use the Classic Bluetooth serial port ({PORT}) instead of Bluetooth LE",
+    )
+    parser.add_argument(
+        "--rate",
+        type=float,
+        default=BLE_PRINT_ROWS_PER_S,
+        help=f"BLE: assumed print speed in rows/s, used to throttle sending (default {BLE_PRINT_ROWS_PER_S})",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="BLE: show every printer status notification")
     parser.add_argument("-i", "--image", help="Path to image file (PNG/JPG)")
     parser.add_argument("-t", "--text", help="Text string to print")
     parser.add_argument("-f", "--file", help="Path to text file to print")
@@ -435,8 +578,11 @@ def main():
             parser.print_help()
             sys.exit(1)
 
-    payload = encode_raster(img)
-    send_to_printer(payload)
+    chunks = encode_raster(img)
+    if args.serial:
+        send_serial(chunks)
+    else:
+        send_ble(chunks, rows_per_s=args.rate, verbose=args.verbose)
 
 
 if __name__ == "__main__":
