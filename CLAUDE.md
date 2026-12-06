@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A command line tool that prints text, banners and images on a Phomemo M02 sticker printer from macOS. The whole tool is one script, `phomemo_cli.py`, run by uv from its PEP 723 header (`#!/usr/bin/env -S uv run --script`; runtime dependencies are listed there, not in a requirements file). It is installed as `phomemo` by symlinking the script into `~/.local/bin`. `README.md` is the user guide; keep it accurate when options, output or error messages change. `m02_ble_probe.py` is a standalone BLE diagnostic with the same header style.
+A command line tool that prints text, banners and images on a Phomemo M02 sticker printer from macOS. The whole tool is one script, `phomemo_cli.py`, run by uv from its PEP 723 header (`#!/usr/bin/env -S uv run --script`; runtime dependencies are listed there, not in a requirements file). It is installed as `phomemo` by symlinking the script into `~/.local/bin`. `README.md` is the user guide; keep it accurate when options, output or error messages change. `m02_ble_probe.py` is a standalone BLE diagnostic with the same header style. `ios/` is a SwiftUI port of the same pipeline (see `ios/README.md`); keep its BLE constants in step with the CLI's.
 
 ## Commands
 
