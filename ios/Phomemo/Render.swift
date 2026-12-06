@@ -14,7 +14,8 @@ private let margin: CGFloat = 10
 private let bannerStrike: CGFloat = 160
 
 private func font(mono: Bool, bold: Bool, size: CGFloat) -> UIFont {
-    let postscript = mono ? (bold ? "CourierNewPS-BoldMT" : "CourierNewPSMT")
+    // Menlo, not Courier New: Courier's 1-dot strokes print too light on the M02.
+    let postscript = mono ? (bold ? "Menlo-Bold" : "Menlo-Regular")
                           : (bold ? "Arial-BoldMT" : "ArialMT")
     return UIFont(name: postscript, size: size)
         ?? (mono ? .monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)
@@ -60,6 +61,9 @@ func renderText(_ text: String, mono: Bool, size: TextSize) -> Bitmap {
                                   options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
     let height = max(60, Int(ceil(bounds.height)) + 30)  // 15 px top and bottom, as in the CLI
     return renderGray(width: printWidth, height: height) {
+        // Aliased, hinted glyphs like the CLI's 1-bit PIL drawing: thresholding
+        // anti-aliased text leaves ragged 1-dot strokes that print faint.
+        UIGraphicsGetCurrentContext()?.setShouldAntialias(false)
         str.draw(with: CGRect(x: margin, y: 15, width: textWidth, height: bounds.height),
                  options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
     }.thresholded()

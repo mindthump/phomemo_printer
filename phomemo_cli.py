@@ -52,10 +52,12 @@ FONT_FAMILIES = {
         "bold_italic": "Arial Bold Italic",
     },
     "mono": {
-        "regular": "Courier New",
-        "bold": "Courier New Bold",
-        "italic": "Courier New Italic",
-        "bold_italic": "Courier New Bold Italic",
+        # Menlo, not Courier New: Courier's 1-dot strokes print too light on the M02.
+        # Its four styles are faces of one .ttc file, so these are (file, index).
+        "regular": ("Menlo.ttc", 0),
+        "bold": ("Menlo.ttc", 1),
+        "italic": ("Menlo.ttc", 2),
+        "bold_italic": ("Menlo.ttc", 3),
     },
 }
 
@@ -208,9 +210,10 @@ def format_banner(text: str, family: str = "sans") -> Image.Image:
 
 
 def _load_font(family: str, style: str, size: int) -> ImageFont.FreeTypeFont:
-    name = FONT_FAMILIES[family][style]
+    entry = FONT_FAMILIES[family][style]
+    name, index = entry if isinstance(entry, tuple) else (entry, 0)
     try:
-        return ImageFont.truetype(name, size)
+        return ImageFont.truetype(name, size, index=index)
     except IOError:
         return ImageFont.load_default()
 

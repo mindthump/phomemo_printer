@@ -12,7 +12,7 @@ There is also an iPhone app with the same text, banner and picture modes in [`io
 
 ## What you need
 
-- macOS (fonts are looked up by their macOS names: Arial, Courier New, Apple Color Emoji).
+- macOS (fonts are looked up by their macOS names: Arial, Menlo, Apple Color Emoji).
 - [uv](https://docs.astral.sh/uv/). The script declares its own Python version and packages (bleak, Pillow, pyserial) at the top, and uv fetches them the first time it runs, then reuses its cache.
 - The first time, macOS asks whether your terminal may use Bluetooth. Say yes.
 
