@@ -34,6 +34,7 @@ Turn the printer on, then:
 phomemo -t "Hello there"              # a line of text
 phomemo --banner "HAPPY BIRTHDAY 🎂"  # big sideways banner
 phomemo -i ~/Pictures/cat.jpg         # a picture
+phomemo -i hang.jpg --small-image upscale  # test picture in this repo: the Hanged Man tarot card (Rider-Waite, 1909, public domain)
 phomemo -f shopping.txt               # the contents of a text file
 pbpaste | phomemo                     # anything piped in
 ```
