@@ -1,104 +1,92 @@
-# Phomemo printer - python utilities to allow printing text and images from the Phomemo printer
+# Phomemo M02 printer
 
-I have not been able to print text to the Phomemo printer using standard ESC/POS print commands (if your printer does work with these commands, you should use the library [here](https://github.com/python-escpos/python-escpos)). To work around this, this library allows printing of text as a raster bit image. It also allows for actual image files to be printed directly.
+Prints text, banners and pictures on a Phomemo M02 mini sticker printer from the command line, on a Mac, over Bluetooth.
 
-This currently only allows connection to the printer via bluetooth; various methods to connect to the Phomemo printer and print images are excellently described [here](https://github.com/vivier/phomemo-tools) if bluetooth does not suit your needs.
+- **Text** wraps to the label width, in sans or monospace, in three sizes, with optional simple Markdown.
+- **Banners** print a short phrase sideways in huge letters, as long a strip as it needs. Emoji work.
+- **Pictures** are scaled to the label and dithered to black and white.
 
-Tools were tested on a Phomemo M02 Pro printer.
+The printer is found over Bluetooth LE automatically: no pairing and no port to set up.
 
+## What you need
 
-## Requirements
+- macOS (fonts are looked up by their macOS names: Arial, Courier New, Apple Color Emoji).
+- [uv](https://docs.astral.sh/uv/). The script declares its own Python version and packages (bleak, Pillow, pyserial) at the top, and uv fetches them the first time it runs, then reuses its cache.
+- The first time, macOS asks whether your terminal may use Bluetooth. Say yes.
 
-- python3
-- bluetooth interrogation tools (e.g. via the `bluez` package)
+## Install
 
+Put a `phomemo` command on your PATH by linking to the script (it's already executable):
 
-## Installation
-
-```
-sudo python3 setup.py install
-```
-
-This will create a CLI called `phomemo_printer` on your PATH.
-
-
-Alternatively, install via pip:
-
-```
-python3 -m pip install phomemo_printer
+```sh
+ln -s ~/repos/phomemo_printer/phomemo_cli.py ~/.local/bin/phomemo
 ```
 
+Use the path where you keep the repository, and any folder on your PATH in place of `~/.local/bin`. Changes to the repository take effect right away. If you move the repository, make the link again.
 
-## Usage
+## Quick start
 
-The printer is connected to over bluetooth. To connect, the bluetooth address and channel must be determined.
+Turn the printer on, then:
 
-
-### Finding the printer's bluetooth address and channel
-
-The Debian package `bluez` provides the utilities needed to scan for and connect to the printer via bluetooth.
-
-
-1. Find the printer's bluetooth address
-
-The printer should be powered on and not connected to any computer or app.
-
-```
-$ hcitool scan
-
-Scanning ...
-	00:AA:13:41:11:A5	M02 Pro
+```sh
+phomemo -t "Hello there"              # a line of text
+phomemo --banner "HAPPY BIRTHDAY 🎂"  # big sideways banner
+phomemo -i ~/Pictures/cat.jpg         # a picture
+phomemo -f shopping.txt               # the contents of a text file
+pbpaste | phomemo                     # anything piped in
 ```
 
-The bluetooth address should be in the format xx:xx:xx:xx:xx:xx. If more than one bluetooth device is discovered, look for one with the name of your printer.
+It scans for the printer (up to 10 seconds), sends the job, and waits until the printer should have finished before it lets go of the connection. Disconnecting too early makes the printer drop the end of the job.
 
+## Options
 
-2. Determine which channel to connect to the device on
+| Option | What it does |
+|---|---|
+| `-t TEXT` | print this text |
+| `-f FILE` | print the text in this file |
+| `--banner TEXT` | print a short phrase sideways, filling the label width. Line breaks and runs of spaces become single spaces. |
+| `-i IMAGE` | print a picture (PNG, JPG, anything Pillow opens) |
+| `--size small\|medium\|large` | text size (default `medium`) |
+| `--mono` | monospace font instead of sans-serif (text and banners) |
+| `-m`, `--markdown` | read the text as simple Markdown (see below) |
+| `--small-image bail\|center\|upscale` | what to do with a picture that is already narrower than the label (384 dots). The default, `bail`, stops with a warning; `center` prints it at its own size; `upscale` stretches it to fill the width. |
+| `--serial` | send over the Classic Bluetooth serial port `/dev/cu.Mrin_M02` instead of Bluetooth LE. The printer must be paired in System Settings. |
+| `--rate N` | Bluetooth LE: assumed print speed in rows a second (default 80). Lower it if long prints lose their start; raise it if prints feel slow. |
+| `-v`, `--verbose` | Bluetooth LE: show every status message from the printer |
 
-Format: `sdptool browse bluetooth_address`
+Only one of `-t`, `-f`, `--banner` and `-i` is used; if you give several, `-i` wins, then `--banner`, `-t`, `-f`. With none of them, text is read from a pipe.
 
-```
-$ sdptool browse 00:AA:13:41:11:A5
+### Markdown
 
-Browsing  ...
-Service Name: SerialPort
-Service RecHandle: 0x1000f
-Service Class ID List:
-  "Serial Port" (0x1101)
-Protocol Descriptor List:
-  "L2CAP" (0x0100)
-  "RFCOMM" (0x0003)
-    Channel: 6
-Profile Descriptor List:
-  "Serial Port" (0x1101)
-    Version: 0x0102
-```
+With `-m`, each line can be:
 
+- `# Heading` or `## Smaller heading`
+- `- item` or `* item` for a bullet
+- `---` for a horizontal rule
 
-### Sending text to the printer
+and inside any line, `**bold**` and `*italic*`.
 
-#### Via CLI
+## Diagnostics
 
-Format: `phomemo_printer -a bluetooth_address -c bluetooth_channel -t "text to print"`
+`m02_ble_probe.py` talks to the printer directly, for when something isn't working:
 
-```
-phomemo_printer -a 00:AA:13:41:11:A5 -c 6 -t "Hello world"
-```
-
-
-#### Via module import
-
-```python3
-from phomemo_printer.ESCPOS_printer import Printer
-
-printer = Printer(bluetooth_address="00:AA:13:41:11:A5", channel=6)
-printer.print_text("Hello world")
-printer.close()
+```sh
+uv run m02_ble_probe.py --scan    # list nearby Bluetooth LE devices and the M02's services
+uv run m02_ble_probe.py --test    # print a small test pattern
+uv run m02_ble_probe.py --raw payload.bin   # send a ready-made ESC/POS payload
 ```
 
+`--chunk` and `--pace-ms` change the write size and the delay between writes.
 
-### Sending images to the printer
+## When something goes wrong
 
-Format: `phomemo_printer -a bluetooth_address -c bluetooth_channel -i "/path/to/image.png"`
+- **"M02 not found over BLE"**: the printer is off, out of range, or connected to something else. A printer that is connected over Classic Bluetooth (the serial port is open, or the Phomemo app has it) stops advertising over LE. Close the other connection, or use `--serial`.
+- **"timed out talking to the printer"**: it went out of range or turned off mid-job. Run again.
+- **The end of a long print is missing, or a long banner loses its beginning**: the data got ahead of the printhead. Try `--rate 60`.
+- **"small image"**: the picture is narrower than the label. Pick `--small-image center` or `upscale`.
+- **"dithers to N% black"**: the picture is very dark and will likely print as a muddy block. Use a lighter or higher-contrast one.
+- **Serial: "timed out connecting to /dev/cu.Mrin_M02"**: the printer isn't paired, isn't on, or the port name differs (`ls /dev/cu.*`).
 
-You can increase or decrease the brightness of the image using `-b <float>` - numbers < 1.0 decrease the brightness, and > 1.0 increase it.
+## Credits
+
+This started as a fork of [hkeward/phomemo_printer](https://github.com/hkeward/phomemo_printer) and is GPL-2.0 licensed (see `LICENSE`). The raster block size and the line-feed byte workaround follow [vivier/phomemo-tools](https://github.com/vivier/phomemo-tools).

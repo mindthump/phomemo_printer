@@ -505,7 +505,7 @@ def send_ble(chunks: list[bytes], rows_per_s: float = BLE_PRINT_ROWS_PER_S, verb
         sys.exit(130)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Print images or text to a Phomemo M02 over Bluetooth")
     parser.add_argument(
         "--serial",
@@ -546,7 +546,7 @@ def main():
         "*italic*, - bullets, --- rule)",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     family = "mono" if args.mono else "sans"
 
     if args.image:
