@@ -83,12 +83,15 @@ struct ContentView: View {
                 }
             }
             // Return adds a line in this multi-line field, so it can't close the
-            // keyboard: give it a Done button, and let a drag on the form close it.
+            // keyboard: a Done button in the navigation bar (a keyboard toolbar
+            // doesn't show with third-party keyboards such as SwiftKey), and a
+            // drag on the form.
             .scrollDismissesKeyboard(.interactively)
             .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { textFocused = false }
+                if textFocused {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Done") { textFocused = false }.bold()
+                    }
                 }
             }
             .navigationTitle("M02 Print")
