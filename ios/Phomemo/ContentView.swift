@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var landscape = false
     @State private var message: String?  // landscape warning or error
     @State private var mono = false
+    @FocusState private var textFocused: Bool
     @State private var photo: PhotosPickerItem?
     @State private var image: UIImage?
     @State private var bitmap: Bitmap?
@@ -42,6 +43,7 @@ struct ContentView: View {
                     TextField(mode == .banner ? "Banner text (emoji welcome)" : "Text to print",
                               text: $text, axis: .vertical)
                         .lineLimit(mode == .banner ? 1...2 : 3...10)
+                        .focused($textFocused)
                     Toggle("Monospace", isOn: $mono)
                     if mode == .text {
                         Toggle("Landscape (sideways)", isOn: $landscape)
@@ -78,6 +80,15 @@ struct ContentView: View {
                     Button("Print") { if let bitmap { printer.print(encodeRaster(bitmap)) } }
                         .disabled(bitmap == nil || printer.busy)
                     Text(printer.status).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            // Return adds a line in this multi-line field, so it can't close the
+            // keyboard: give it a Done button, and let a drag on the form close it.
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { textFocused = false }
                 }
             }
             .navigationTitle("M02 Print")
