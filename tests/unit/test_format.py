@@ -1,7 +1,7 @@
 import pytest
 from PIL import Image
 
-from phomemo_cli import WIDTH, format_banner, format_image, format_text
+from phomemo_cli import WIDTH, _parse_markdown_blocks, format_banner, format_image, format_text
 
 
 @pytest.mark.parametrize("markdown", [False, True])
@@ -36,7 +36,7 @@ def test_small_image_bails_by_default(tmp_path):
     assert format_image(str(p), "upscale").size == (WIDTH, 192)
 
 
-def test_numeric_size_is_honoured():
+def test_numeric_size_is_honored():
     assert format_text("hello", size=60).height > format_text("hello", size="large").height
 
 
@@ -73,3 +73,9 @@ def test_landscape_text_too_big_for_one_line_exits(capsys):
     with pytest.raises(SystemExit):
         format_text("huge", size=360, landscape=True)
     assert "not even one line fits" in capsys.readouterr().err
+
+
+def test_markdown_heading_levels():
+    blocks = _parse_markdown_blocks("# One\n## Two\n### Three\n#### Four\n#tag")
+    assert [kind for kind, _ in blocks] == ["h1", "h2", "h3", "h3", "para"]
+    assert blocks[2][1] == [("Three", False, False)]

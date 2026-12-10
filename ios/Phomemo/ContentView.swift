@@ -13,6 +13,7 @@ struct ContentView: View {
     @State private var size = TextSize.medium
     @State private var customSize: CGFloat = 60
     @State private var landscape = false
+    @State private var markdown = true
     @State private var message: String?  // landscape warning or error
     @State private var mono = false
     @FocusState private var textFocused: Bool
@@ -46,6 +47,7 @@ struct ContentView: View {
                         .focused($textFocused)
                     Toggle("Monospace", isOn: $mono)
                     if mode == .text {
+                        Toggle("Markdown", isOn: $markdown)
                         Toggle("Landscape (sideways)", isOn: $landscape)
                         Picker("Size", selection: $size) {
                             ForEach(TextSize.allCases) { Text($0.rawValue.capitalized) }
@@ -111,6 +113,7 @@ struct ContentView: View {
         .onChange(of: size) { render() }
         .onChange(of: mono) { render() }
         .onChange(of: landscape) { render() }
+        .onChange(of: markdown) { render() }
         .onChange(of: customSize) { render() }
     }
 
@@ -122,11 +125,10 @@ struct ContentView: View {
         switch mode {
         case .text where text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
             bitmap = nil
-        case .text where landscape:
-            let result = renderLandscape(text, mono: mono, points: points)
+        case .text:
+            let result = renderText(text, mono: mono, points: points, markdown: markdown, landscape: landscape)
             bitmap = result.bitmap
             message = result.message
-        case .text: bitmap = renderText(text, mono: mono, points: points)
         case .banner: bitmap = text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : renderBanner(text, mono: mono)
         case .image: bitmap = image.map(renderImage)
         }

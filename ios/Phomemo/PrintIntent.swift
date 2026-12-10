@@ -42,11 +42,10 @@ struct PrintLabelIntent: AppIntent {
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let bitmap: Bitmap
         var dialog = "Printing on the M02."
-        switch style {
-        case .banner: bitmap = renderBanner(text, mono: false)
-        case .text: bitmap = renderText(text, mono: false, points: CGFloat(size))
-        case .landscape:
-            let result = renderLandscape(text, mono: false, points: CGFloat(size))
+        if style == .banner {
+            bitmap = renderBanner(text, mono: false)
+        } else {
+            let result = renderText(text, mono: false, points: CGFloat(size), markdown: true, landscape: style == .landscape)
             guard let b = result.bitmap else { return .result(dialog: "\(result.message ?? "Nothing to print.")") }
             bitmap = b
             if result.message != nil { dialog = "Printing on the M02. Some lines didn’t fit across the label and were left out." }

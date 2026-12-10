@@ -1,7 +1,7 @@
 # M02 Print, the iOS app
 
 A SwiftUI app that prints text, landscape (sideways) text, banners and photos on the M02 over Bluetooth LE.
-Landscape text and the custom font size (8–360 dots) match the CLI's `-l` and `--size`.
+Landscape text, the custom font size (8–360 dots) and the Markdown switch (on by default) match the CLI's `-l`, `--size` and `-m`.
 It also appears in the share sheet as **M02 Print**, so photos, text and links can be printed from any app,
 and it has a Shortcuts action, **Print a Label on M02**, with the Siri phrase "Print a banner with M02 Print".
 It is a port of `../phomemo_cli.py` and uses the same BLE timing and raster format.
@@ -43,5 +43,5 @@ The simulator has no Bluetooth, so it can show previews but cannot print.
 
 ## Not in v1
 
-Markdown text, the CLI's `--small-image` modes (photos are always scaled to the tape width),
+The CLI's `--small-image` modes (photos are always scaled to the tape width),
 and the serial transport.

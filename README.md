@@ -64,7 +64,7 @@ Only one of `-t`, `-f`, `--banner` and `-i` is used; if you give several, `-i` w
 
 ### Landscape
 
-With `-l`, text from `-t`, `-f` or a pipe prints sideways. Lines are not wrapped: each line runs along the strip, the strip is as long as the longest line, and the lines stack across the 384-dot label width. How many fit depends on `--size`: about 16 at `small`, 13 at `medium`, 10 at `large`, 5 at `60` and 3 at `90`. The block of lines is centred across the label.
+With `-l`, text from `-t`, `-f` or a pipe prints sideways. Lines are not wrapped: each line runs along the strip, the strip is as long as the longest line, and the lines stack across the 384-dot label width. How many fit depends on `--size`: about 16 at `small`, 13 at `medium`, 10 at `large`, 5 at `60` and 3 at `90`. The block of lines is centered across the label.
 
 Lines that don't fit across the label are dropped, along with every line after them, and a warning names them:
 
@@ -78,7 +78,7 @@ If even the first line is too tall, nothing prints. `-m` and `--mono` work as us
 
 With `-m`, each line can be:
 
-- `# Heading` or `## Smaller heading`
+- `# Heading`, `## Smaller heading` or `### Bold line` (`####` and deeper print like `###`)
 - `- item` or `* item` for a bullet
 - `---` for a horizontal rule
 

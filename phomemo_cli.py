@@ -64,6 +64,7 @@ FONT_FAMILIES = {
 SIZE_PRESETS = {"small": 16, "medium": 22, "large": 30}
 
 _INLINE_TOKEN_RE = re.compile(r"(\*\*.+?\*\*|\*.+?\*)")
+_HEADING_RE = re.compile(r"(#{1,6})\s+(.*)")
 
 # Apple's color emoji font only rasterizes at fixed bitmap "strike" sizes; this
 # is the largest, giving the sharpest source bitmap before we scale it down.
@@ -234,7 +235,7 @@ def _parse_inline(text: str):
 
 
 def _parse_markdown_blocks(text: str):
-    """A small markdown subset: # / ## headers, **bold**, *italic*, - / * bullets, --- rules."""
+    """A small markdown subset: # / ## / ### headers (#### and deeper count as ###), **bold**, *italic*, - / * bullets, --- rules."""
     blocks = []
     for raw_line in text.splitlines():
         stripped = raw_line.strip()
@@ -242,10 +243,9 @@ def _parse_markdown_blocks(text: str):
             blocks.append(("blank", None))
         elif stripped in ("---", "***", "___"):
             blocks.append(("rule", None))
-        elif stripped.startswith("## "):
-            blocks.append(("h2", _parse_inline(stripped[3:])))
-        elif stripped.startswith("# "):
-            blocks.append(("h1", _parse_inline(stripped[2:])))
+        elif heading := _HEADING_RE.fullmatch(stripped):
+            level = min(len(heading[1]), 3)
+            blocks.append((f"h{level}", _parse_inline(heading[2])))
         elif stripped.startswith("- ") or stripped.startswith("* "):
             blocks.append(("bullet", _parse_inline(stripped[2:])))
         else:
@@ -367,6 +367,10 @@ def format_text(
             lh = int(base_size * 1.25) + 6
             for wline in _wrap_runs(runs, h2_fonts, max_text_width, force_bold=True):
                 rows.append(("text", wline, lh, 0, False))
+        elif kind == "h3":  # bold at the body size
+            lh = base_size + 6
+            for wline in _wrap_runs(runs, body_fonts, max_text_width, force_bold=True):
+                rows.append(("text", wline, lh, 0, False))
         elif kind == "bullet":
             lh = base_size + 6
             for i, wline in enumerate(_wrap_runs(runs, body_fonts, max_text_width - bullet_indent)):
@@ -394,7 +398,7 @@ def format_text(
         canvas_w = max(60, top_margin + line_w + bottom_margin)
         canvas_h = WIDTH
         x0, x1 = top_margin, canvas_w - bottom_margin
-        y = (WIDTH - used) // 2  # centre the block of lines across the label
+        y = (WIDTH - used) // 2  # center the block of lines across the label
     else:
         canvas_w = WIDTH
         canvas_h = max(60, top_margin + sum(lh for _, _, lh, _, _ in rows) + bottom_margin)
