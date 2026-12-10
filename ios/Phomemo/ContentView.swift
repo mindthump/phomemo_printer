@@ -11,6 +11,9 @@ struct ContentView: View {
     @State private var mode: Mode
     @State private var text: String
     @State private var size = TextSize.medium
+    @State private var customSize: CGFloat = 60
+    @State private var landscape = false
+    @State private var message: String?  // landscape warning or error
     @State private var mono = false
     @State private var photo: PhotosPickerItem?
     @State private var image: UIImage?
@@ -41,10 +44,23 @@ struct ContentView: View {
                         .lineLimit(mode == .banner ? 1...2 : 3...10)
                     Toggle("Monospace", isOn: $mono)
                     if mode == .text {
+                        Toggle("Landscape (sideways)", isOn: $landscape)
                         Picker("Size", selection: $size) {
                             ForEach(TextSize.allCases) { Text($0.rawValue.capitalized) }
                         }
+                        if size == .custom {
+                            VStack(alignment: .leading) {
+                                Text("Font size: \(Int(customSize)) dots")
+                                Slider(value: $customSize, in: fontSizeRange, step: 1)
+                            }
+                        }
                     }
+                }
+
+                if let message {
+                    Label(message, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(bitmap == nil ? Color.red : Color.orange)
                 }
 
                 if let bitmap {
@@ -80,12 +96,23 @@ struct ContentView: View {
         .onChange(of: text) { render() }
         .onChange(of: size) { render() }
         .onChange(of: mono) { render() }
+        .onChange(of: landscape) { render() }
+        .onChange(of: customSize) { render() }
     }
+
+    private var points: CGFloat { size.points ?? customSize }
 
     // shortcut: renders on the main thread on every keystroke; fine for short labels.
     private func render() {
+        message = nil
         switch mode {
-        case .text: bitmap = text.isEmpty ? nil : renderText(text, mono: mono, size: size)
+        case .text where text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            bitmap = nil
+        case .text where landscape:
+            let result = renderLandscape(text, mono: mono, points: points)
+            bitmap = result.bitmap
+            message = result.message
+        case .text: bitmap = renderText(text, mono: mono, points: points)
         case .banner: bitmap = text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : renderBanner(text, mono: mono)
         case .image: bitmap = image.map(renderImage)
         }

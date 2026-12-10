@@ -9,7 +9,7 @@ Prints text, banners and pictures on a Phomemo M02 mini sticker printer from the
 
 The printer is found over Bluetooth LE automatically: no pairing and no port to set up.
 
-There is also an iPhone app with the same text, banner and picture modes in [`ios/`](ios/README.md).
+There is also an iPhone app with the same text, landscape, banner and picture modes in [`ios/`](ios/README.md).
 
 ## What you need
 
