@@ -287,21 +287,68 @@ def _wrap_runs(runs, fonts: dict, max_width: int, force_bold: bool = False):
     return lines
 
 
-def format_text(text: str, family: str = "sans", size: str = "medium", markdown: bool = False) -> Image.Image:
+def _row_width(words, indent: int, space_w: float) -> int:
+    """Pixel width of one laid-out row of (word, font) tuples."""
+    if not words:
+        return indent
+    return int(indent + sum(font.getlength(w) for w, font in words) + space_w * (len(words) - 1))
+
+
+def _row_text(words) -> str:
+    return " ".join(w for w, _ in words or [])
+
+
+def _fit_across(rows, available: int):
+    """Keep rows, in order, while they fit in `available` px; warn about the rest.
+
+    Landscape stacks lines across the label width, so once one row doesn't
+    fit, it and every row after it are dropped (keeping a later, shorter row
+    would print lines out of order).
+    """
+    kept, used = [], 0
+    for row in rows:
+        if used + row[2] > available:
+            break
+        kept.append(row)
+        used += row[2]
+    dropped = [r for r in rows[len(kept) :] if r[0] == "text"]
+    if dropped:
+        shown = "; ".join(repr(_row_text(r[1])) for r in dropped[:3])
+        more = f" and {len(dropped) - 3} more" if len(dropped) > 3 else ""
+        print(
+            f"Warning: {len(dropped)} line(s) don't fit across the label at this size "
+            f"and were dropped: {shown}{more}. Use a smaller --size to fit more lines.",
+            file=sys.stderr,
+        )
+    return kept, used
+
+
+def format_text(
+    text: str,
+    family: str = "sans",
+    size: str | int = "medium",
+    markdown: bool = False,
+    landscape: bool = False,
+) -> Image.Image:
     """Render text onto a 384px canvas with word wrapping.
 
     family: "sans" (default) or "mono".
-    size: "small", "medium" (default), or "large".
+    size: "small", "medium" (default), "large", or a pixel size as an int.
     markdown: parse a small markdown subset (headers, bold, italic, bullets, rules).
+    landscape: print sideways instead. Lines are not wrapped: each one runs
+        along the strip, the strip is as long as the longest line, and lines
+        are stacked across the label width. Lines that don't fit across the
+        width are dropped with a warning.
     """
     fam = "mono" if family == "mono" else "sans"
-    base_size = SIZE_PRESETS.get(size, SIZE_PRESETS["medium"])
+    base_size = size if isinstance(size, int) else SIZE_PRESETS.get(size, SIZE_PRESETS["medium"])
 
     body_fonts = {style: _load_font(fam, style, base_size) for style in FONT_FAMILIES[fam]}
     h1_fonts = {style: _load_font(fam, style, int(base_size * 1.5)) for style in FONT_FAMILIES[fam]}
     h2_fonts = {style: _load_font(fam, style, int(base_size * 1.25)) for style in FONT_FAMILIES[fam]}
 
-    max_text_width = WIDTH - 2 * MARGIN
+    # Landscape lines run along the strip, which has no length limit, so they never wrap.
+    max_text_width = float("inf") if landscape else WIDTH - 2 * MARGIN
     bullet_indent = int(base_size * 0.9)
 
     blocks = _parse_markdown_blocks(text) if markdown else _plain_text_blocks(text)
@@ -329,28 +376,48 @@ def format_text(text: str, family: str = "sans", size: str = "medium", markdown:
             for wline in _wrap_runs(runs, body_fonts, max_text_width):
                 rows.append(("text", wline, lh, 0, False))
 
+    space_w = body_fonts["regular"].getlength(" ")
     top_margin, bottom_margin = 15, 15
-    total_height = max(60, top_margin + sum(lh for _, _, lh, _, _ in rows) + bottom_margin)
 
-    img = Image.new("1", (WIDTH, total_height), color=1)
+    if landscape:
+        # Draw on a canvas that is the label width tall and as long as the
+        # longest line, then rotate it like a banner.
+        rows, used = _fit_across(rows, WIDTH - 2 * MARGIN)
+        if not any(kind == "text" for kind, *_ in rows):
+            print(
+                f"Error: at size {base_size}px not even one line fits across the label. "
+                "Use a smaller --size.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        line_w = max(_row_width(words, indent, space_w) for _, words, _, indent, _ in rows)
+        canvas_w = max(60, top_margin + line_w + bottom_margin)
+        canvas_h = WIDTH
+        x0, x1 = top_margin, canvas_w - bottom_margin
+        y = (WIDTH - used) // 2  # centre the block of lines across the label
+    else:
+        canvas_w = WIDTH
+        canvas_h = max(60, top_margin + sum(lh for _, _, lh, _, _ in rows) + bottom_margin)
+        x0, x1 = MARGIN, WIDTH - MARGIN
+        y = top_margin
+
+    img = Image.new("1", (canvas_w, canvas_h), color=1)
     draw = ImageDraw.Draw(img)
 
-    y = top_margin
     for kind, words, lh, indent, bullet in rows:
         if kind == "rule":
             mid = y + lh // 2
-            draw.line((MARGIN, mid, WIDTH - MARGIN, mid), fill=0, width=2)
+            draw.line((x0, mid, x1, mid), fill=0, width=2)
         elif kind == "text":
-            x = MARGIN + indent
+            x = x0 + indent
             if bullet:
-                draw.text((MARGIN, y), "•", fill=0, font=body_fonts["regular"])
-            space_w = body_fonts["regular"].getlength(" ")
+                draw.text((x0, y), "•", fill=0, font=body_fonts["regular"])
             for word, font in words:
                 draw.text((x, y), word, fill=0, font=font)
                 x += font.getlength(word) + space_w
         y += lh
 
-    return img
+    return img.transpose(Image.Transpose.ROTATE_90) if landscape else img
 
 
 def encode_raster(img: Image.Image) -> list[bytes]:
@@ -508,6 +575,24 @@ def send_ble(chunks: list[bytes], rows_per_s: float = BLE_PRINT_ROWS_PER_S, verb
         sys.exit(130)
 
 
+MIN_FONT_SIZE, MAX_FONT_SIZE = 8, 360
+
+
+def _size_arg(value: str) -> str | int:
+    """--size: a preset name or a font size in dots."""
+    if value in SIZE_PRESETS:
+        return value
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"expected {', '.join(SIZE_PRESETS)} or a number of dots, got {value!r}"
+        ) from None
+    if not MIN_FONT_SIZE <= n <= MAX_FONT_SIZE:
+        raise argparse.ArgumentTypeError(f"font size must be {MIN_FONT_SIZE} to {MAX_FONT_SIZE} dots")
+    return n
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Print images or text to a Phomemo M02 over Bluetooth")
     parser.add_argument(
@@ -539,7 +624,17 @@ def main(argv=None):
     )
     parser.add_argument("--mono", action="store_true", help="Use a monospace font instead of the default sans-serif")
     parser.add_argument(
-        "--size", choices=["small", "medium", "large"], default="medium", help="Text size (default: medium)"
+        "--size",
+        type=_size_arg,
+        default="medium",
+        help="Text size: small, medium (default), large, or a font size in dots (e.g. 60)",
+    )
+    parser.add_argument(
+        "-l",
+        "--landscape",
+        action="store_true",
+        help="Print text sideways: each line runs along the strip without wrapping, lines "
+        "are stacked across the label, and lines that don't fit across it are dropped",
     )
     parser.add_argument(
         "-m",
@@ -551,6 +646,7 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     family = "mono" if args.mono else "sans"
+    text_opts = dict(family=family, size=args.size, markdown=args.markdown, landscape=args.landscape)
 
     if args.image:
         try:
@@ -564,7 +660,7 @@ def main(argv=None):
     elif args.banner:
         img = format_banner(args.banner, family=family)
     elif args.text:
-        img = format_text(args.text, family=family, size=args.size, markdown=args.markdown)
+        img = format_text(args.text, **text_opts)
     elif args.file:
         try:
             with open(args.file, "r") as f:
@@ -572,11 +668,11 @@ def main(argv=None):
         except (FileNotFoundError, IsADirectoryError):
             print(f"Error: text file not found: {args.file}", file=sys.stderr)
             sys.exit(1)
-        img = format_text(content, family=family, size=args.size, markdown=args.markdown)
+        img = format_text(content, **text_opts)
     else:
         # Read from standard input pipe
         if not sys.stdin.isatty():
-            img = format_text(sys.stdin.read(), family=family, size=args.size, markdown=args.markdown)
+            img = format_text(sys.stdin.read(), **text_opts)
         else:
             parser.print_help()
             sys.exit(1)

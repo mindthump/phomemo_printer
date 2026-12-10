@@ -31,3 +31,15 @@ def test_missing_file_exits_without_printing(sent, tmp_path, flag, capsys):
         main([flag, str(tmp_path / "nope")])
     assert e.value.code == 1 and not sent
     assert "not found" in capsys.readouterr().err
+
+
+def test_landscape_flag_prints_sideways(sent):
+    main(["--landscape", "--size", "40", "-t", "first line\nsecond line"])
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("size", ["huge", "3", "1000"])
+def test_bad_size_is_a_usage_error(sent, size):
+    with pytest.raises(SystemExit) as e:
+        main(["--size", size, "-t", "hi"])
+    assert e.value.code == 2 and not sent

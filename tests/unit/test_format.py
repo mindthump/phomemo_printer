@@ -34,3 +34,42 @@ def test_small_image_bails_by_default(tmp_path):
         format_image(str(p))
     assert format_image(str(p), "center").size == (WIDTH, 50)
     assert format_image(str(p), "upscale").size == (WIDTH, 192)
+
+
+def test_numeric_size_is_honoured():
+    assert format_text("hello", size=60).height > format_text("hello", size="large").height
+
+
+def test_landscape_runs_along_the_strip(capsys):
+    img = format_text("short\na much, much longer second line", landscape=True)
+    assert img.mode == "1" and img.width == WIDTH
+    # Strip length follows the longest line; lines are not wrapped.
+    assert img.height > format_text("short", landscape=True).height
+    assert img.height > format_text("a much, much longer second line").height
+    assert capsys.readouterr().err == ""
+
+
+def test_landscape_drops_lines_that_dont_fit_across(capsys):
+    lines = [f"line {n}" for n in range(1, 31)]
+    img = format_text("\n".join(lines), size="large", landscape=True)
+    assert img.width == WIDTH
+    err = capsys.readouterr().err
+    assert "don't fit across the label" in err
+    assert "'line 30'" not in err  # only the first three dropped lines are quoted
+    kept = 30 - int(err.split("Warning: ")[1].split(" ")[0])
+    assert 0 < kept < 30
+    assert f"'line {kept + 1}'" in err and f"'line {kept}'" not in err
+
+
+def test_landscape_smaller_size_fits_more_lines(capsys):
+    text = "\n".join(f"line {n}" for n in range(1, 13))
+    format_text(text, size="small", landscape=True)
+    assert capsys.readouterr().err == ""
+    format_text(text, size="large", landscape=True)
+    assert "dropped" in capsys.readouterr().err
+
+
+def test_landscape_text_too_big_for_one_line_exits(capsys):
+    with pytest.raises(SystemExit):
+        format_text("huge", size=360, landscape=True)
+    assert "not even one line fits" in capsys.readouterr().err
